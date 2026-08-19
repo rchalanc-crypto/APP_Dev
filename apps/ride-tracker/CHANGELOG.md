@@ -10,6 +10,61 @@
 > Entries ordered newest-first (reverse chronological); mark each [COMPLETED] or [PENDING].
 
 ---
+## [2026-08-19] — Activity gap-fill + diary seed (add-only, 19 rows) [COMPLETED]
+
+Cross-referenced live `sessions` against an authoritative list of 25 real 2026 activities
+(Garmin screenshots for the MTB rides and the two June kite sessions; Surfr kite app for the
+remaining kite dates). Six were already covered; the 19 gaps were seeded as **complete rows** —
+metadata and J'Dinklage Morgoone prose written together in a single `push()`, with no
+stub-then-backfill pass.
+
+**Scope: 19 rows — 11 MTB, 8 kite.** MTB 04-17, 04-26, 06-04, 06-18, 06-30, 07-03, 07-07,
+07-10, 07-16, 07-31, 08-13. Kite 07-15, 07-19, 07-22, 07-23, 07-24, 08-04, 08-07, 08-11.
+All written 2026-08-19T12:46Z. `sessions` 13 → 32.
+
+**Add-only.** No existing row edited, re-keyed, or deleted; `availability` untouched; no rules
+deployed. Verified post-write: all 13 original rows byte-identical to the pre-write export,
+including the four misspelled `J'Dinkalage` rows (curly apostrophe U+2019 preserved verbatim)
+and the three pre-existing kite rows.
+
+**Date drift ignored by design.** Coverage was keyed strictly on (`date`, discipline).
+Reconcile-era rows sitting ±1–2 days from a real activity (06-02 vs 06-04, 06-20 vs 06-18,
+04-29 vs 04-26) were left alone rather than reconciled — near-duplicates are the accepted cost
+of staying add-only. Nothing added for May: May remains a source blind spot (screenshots jump
+Apr 26 → Jun 4) and the three existing May rows are untouched.
+
+**Location model.** Garmin's "Coquitlam" and "Port Moody" municipality labels are GPS lines
+over the same hill, so all such rides are recorded as `Eagle Mountain`; the three genuine
+Squamish rides as `Squamish`. This retires the earlier real-vs-fictional location flag —
+Eagle Mountain was always the real location.
+
+**KNOWN COSMETIC ITEM, not a bug:** the new kite rows use `Squamish Spit` while the three
+pre-existing kite rows read `Squamish`. Deliberate — add-only forbids normalising the old
+rows, so History shows both spellings for the same venue. Resolve only if those rows are ever
+edited for some other reason.
+
+**Spec assumption A6 was wrong, and Step 0 caught it.** The `type` enum is `mtb` / `kite`;
+`Mountain Bike` / `Kite Surf` are only the `<option>` display labels. Writing the labels would
+have been rejected by `sessions/$id` validate on all 19 rows.
+
+Prose authored in Claude.ai in the E1–E8 reconcile register (Dear Diary, Ken and the Rebels —
+explicitly *not* the folly Chronicler voice, which is a different character governed by a
+different skill). Diff, seed page, and write executed in Claude Code. Seeding used a throwaway
+`seed-missing-activities.html` (read-live → preview → explicit commit; idempotent on
+(`date`, discipline); pushed keys surfaced as a revert list), removed in this same close-out.
+Re-running the diff after the write reads 19 SKIP / 0 ADD.
+
+Rollback points: `backups/ridetracker-rtdb-2026-08-18.json` (pre-write, 13 rows) and
+`backups/ridetracker-rtdb-2026-08-19.json` (new baseline, 32 rows). Both gitignored; the
+cold-storage copy to `G:/rtdb-backups/` is Robert's step.
+
+**Ticketed, not fixed (pre-existing):** `index.html` wraps `getDatabase()` in a `try/catch`
+that falls back to localStorage. If the database URL ever fails to resolve, the app silently
+stops persisting instead of erroring. The seed page sidestepped this by pinning `databaseURL`
+explicitly, since the app's own `firebaseConfig` omits it.
+
+---
+
 ## [2026-06-26] — App-level history begins here [COMPLETED]
 
 This per-app CHANGELOG is established as the home for ride-tracker's detailed history going
