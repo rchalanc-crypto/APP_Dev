@@ -10,6 +10,28 @@
 > Entries ordered newest-first (reverse chronological); mark each [COMPLETED] or [PENDING].
 
 ---
+## [2026-12-24] — Ski expansion, two specs [PENDING]
+
+**Spec 1: `SPEC-ski-types.md`, ready to build**
+- New types `resort` and `backcountry`; location list depends on type; "Other" removed.
+- Stats group by type then location; ski counted by season (1 Jul to 30 Jun).
+- Silent localStorage data fallback removed; failed saves become visible.
+
+**Spec 2: not yet written. Decisions locked:**
+- Email-link login, reusing the nassims-folly pattern. This is a separate Firebase project,
+  so it needs its own auth setup, authorized domain and allowlist.
+- Only the owner can log, edit or delete sessions. Everyone else, existing users included,
+  can view and mark their own availability. Enforced in the rules, not only hidden in the page.
+- Each person has two sport lists: what they see, and what they are matched for in the
+  availability highlight. These are view preferences, not privacy.
+- Availability stays AM/PM/EVE; highlight slots where people who share a sport are both free.
+- The "J'Dinklage" name-match editor gate is replaced by a signed-in identity.
+- Existing users need allowlisting too, or they lose access at cutover.
+- Security review must pass before any invite goes out.
+- No emails or guest names in the repo. The allowlist lives in the database only.
+
+---
+
 ## [2026-08-19] — Activity gap-fill + diary seed (add-only, 19 rows) [COMPLETED]
 
 Cross-referenced live `sessions` against an authoritative list of 25 real 2026 activities
