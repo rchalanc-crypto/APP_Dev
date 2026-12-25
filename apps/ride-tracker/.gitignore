@@ -6,3 +6,6 @@ backups/
 
 # Approved prose payload for the gap-fill seed — embedded in the seed page, not published raw
 ridetracker-gap-fill-entries.json
+
+# Live Console rules paste for pre-flight comparison — never commit
+scratch-live-rules.json
