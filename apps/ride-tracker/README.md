@@ -1,6 +1,6 @@
 # Ride Tracker
 
-Real-time collaborative MTB / kite session tracker for Robert and Glenn.
+Real-time collaborative MTB / kite / ski session tracker for Robert and Glenn.
 Single-file HTML + vanilla JS + Firebase Realtime Database.
 
 **Live URL:** https://follyintenerife.com/apps/ride-tracker/
@@ -27,7 +27,7 @@ top of the `<script>` in `index.html`.
 - Data model:
 
 ```
-/sessions/{pushId}            { type: mtb|kite, date, location, notes, user, timestamp }
+/sessions/{pushId}            { type: mtb|kite|resort|backcountry, date, location, notes, user, timestamp }
 /availability/{date}/{user}   { am: bool, pm: bool, eve: bool }  (removed when all off)
                               legacy v1 boolean true = all-day; converts to the
                               object shape on that user's first edit of that date

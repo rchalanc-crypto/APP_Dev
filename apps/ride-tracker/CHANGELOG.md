@@ -10,9 +10,46 @@
 > Entries ordered newest-first (reverse chronological); mark each [COMPLETED] or [PENDING].
 
 ---
-## [2026-12-24] — Ski expansion, two specs [PENDING]
+## [2026-12-26] — Ski types and visible save failures (Spec 1 of 2) [COMPLETED]
 
-**Spec 1: `SPEC-ski-types.md`, ready to build**
+Built from `SPEC-ski-types.md`. Commits: `27c5a46` (rules), `ee088fb` (saves), `a93ce84` (ski).
+Rules deployed 2026-12-25. Page live 2026-12-26, byte-identical to the commit, with a first real
+resort day logged and confirmed in the database.
+
+**Rules:** the `type` validator now accepts `mtb | kite | resort | backcountry`. Nothing else
+changed.
+
+**Saves**
+- The old localStorage fallback never worked: it called `loadLocalData()`, which no committed
+  version defined. Removed. No stranded entries can exist from it.
+- The Firebase SDK loads with `import()`, so a banner still shows if the download fails.
+- Adds, edits, deletes and availability taps show as unsaved until the server confirms them. A
+  rejection shows an error and keeps the typed text.
+- Both live listeners handle read failures.
+
+**Skiing**
+- Location list depends on type. To add a place, edit `LOCATIONS` in `index.html`.
+- History has a label and icon per type, and type filter chips.
+- Stats group by type then location; skiing is also split by season (1 Jul to 30 Jun).
+
+**Date bugs fixed:** History showed every date one day early in Pacific time, and the log form
+defaulted to tomorrow from late afternoon. Stored dates are plain calendar dates: never pass one
+to `new Date('YYYY-MM-DD')`, which reads it as UTC. No stored rows were found with a wrong date.
+
+**Deviations from the spec**
+- Step 2.7 (old fallback data notice) and 2.8 (`forEach` fix) dropped: nothing to fix.
+- Backcountry icon is 🎿, because 🏔️ is already the MTB locations heading.
+- Added: the date fixes, the listener error handlers, and Ski on the login screen line.
+- Notes limit in both forms lowered from 8192 to 8191, because the rules require under 8192.
+
+**Pending fix:** three kite rows (2026-06-11, 06-14, 06-16) still say "Squamish" and should be
+"Squamish Spit". Until then Stats lists kite under both names. The kite total is not affected.
+
+---
+
+## [2026-12-24] — Ski expansion, two specs [Spec 1 COMPLETED, Spec 2 PENDING]
+
+**Spec 1: `SPEC-ski-types.md`, COMPLETED 2026-12-26 (see the entry above)**
 - New types `resort` and `backcountry`; location list depends on type; "Other" removed.
 - Stats group by type then location; ski counted by season (1 Jul to 30 Jun).
 - Silent localStorage data fallback removed; failed saves become visible.
