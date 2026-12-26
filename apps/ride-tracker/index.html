@@ -577,6 +577,28 @@
             border-left-color: var(--ocean);
         }
 
+        .session-card.ski { border-left-color: #5b6fa8; }
+        .session-card.ski .session-type { color: #5b6fa8; }
+        .session-card.other { border-left-color: var(--dirt); }
+        .session-card.other .session-type { color: var(--dirt); }
+        .stat-card.ski { background: linear-gradient(135deg, #44558a, #7d8fc4); }
+        .stat-card.other { background: linear-gradient(135deg, #6f5838, var(--dirt)); }
+
+        .history-filter {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-bottom: 20px;
+        }
+        .history-filter .chip { flex: 0 1 auto; padding: 0 16px; }
+
+        .avalanche-link {
+            display: inline-block;
+            margin-top: 8px;
+            color: var(--ocean);
+        }
+        .avalanche-link[hidden] { display: none; }
+
         .session-card:hover {
             transform: translateX(5px);
             box-shadow: 0 4px 12px rgba(0,0,0,0.1);
@@ -703,6 +725,8 @@
             margin-bottom: 20px;
         }
 
+        .location-breakdown section + section { margin-top: 30px; }
+
         .location-bar {
             margin-bottom: 15px;
         }
@@ -812,7 +836,7 @@
                 <input type="text" id="userName" placeholder="Your name" autocomplete="off">
                 <button class="btn btn-primary" onclick="login()">Join Session</button>
                 <p style="margin-top: 20px; font-size: 0.85rem; color: var(--moss);">
-                    Real-time collaborative tracker for MTB & Kite sessions
+                    Real-time collaborative tracker for MTB, Kite & Ski sessions
                 </p>
             </div>
         </div>
@@ -821,7 +845,7 @@
         <div class="app-screen" id="appScreen">
             <header>
                 <h1>RIDE TRACKER</h1>
-                <div class="subtitle">MTB • Kite Surf • Real-Time Sessions</div>
+                <div class="subtitle">MTB • Kite Surf • Ski • Real-Time Sessions</div>
                 <div class="user-info">
                     <span class="user-badge" id="currentUser"></span>
                     <button class="logout-btn" onclick="logout()">Logout</button>
@@ -890,10 +914,7 @@
                     <form class="logger-form" id="sessionForm">
                         <div class="form-group">
                             <label for="sessionType">Session Type</label>
-                            <select id="sessionType" required>
-                                <option value="mtb">🚵 Mountain Bike</option>
-                                <option value="kite">🪁 Kite Surf</option>
-                            </select>
+                            <select id="sessionType" required></select>
                         </div>
                         <div class="form-group">
                             <label for="sessionDate">Date</label>
@@ -901,15 +922,8 @@
                         </div>
                         <div class="form-group">
                             <label for="location">Location</label>
-                            <select id="location" required>
-                                <option value="Squamish">Squamish</option>
-                                <option value="Eagle Mountain">Eagle Mountain</option>
-                                <option value="Other">Other</option>
-                            </select>
-                        </div>
-                        <div class="form-group" id="otherLocationGroup" style="display: none;">
-                            <label for="otherLocation">Specify Location</label>
-                            <input type="text" id="otherLocation" placeholder="Enter location">
+                            <select id="location" required></select>
+                            <a class="avalanche-link" id="avalancheLink" href="https://avalanche.ca/" target="_blank" rel="noopener" hidden>Avalanche Canada forecast</a>
                         </div>
                         <div class="form-group">
                             <label for="notes">Notes (optional)</label>
@@ -924,6 +938,7 @@
                     <h2 style="font-family: 'Bebas Neue', sans-serif; font-size: 2rem; color: var(--trail-green); margin-bottom: 20px;">
                         Session History
                     </h2>
+                    <div class="history-filter" id="historyFilter"></div>
                     <div class="sessions-list" id="sessionsList"><div class="loading">Loading…</div></div>
                 </div>
 
@@ -1454,6 +1469,63 @@ const firebaseConfig = {
             });
         });
 
+        // ── Session types and places ─────────────────────────────────────────
+        // To add a place, edit one line of LOCATIONS. Bare place names only.
+        const LOCATIONS = {
+            mtb:         ["Eagle Mountain", "Squamish"],
+            kite:        ["Squamish Spit"],
+            resort:      ["Whistler", "Cypress Mountain", "Mount Seymour", "Mount Baker",
+                          "Mount Washington", "Mount Cain", "Big White", "Silver Star",
+                          "Revelstoke", "Kicking Horse", "Fernie"],
+            backcountry: ["Squamish", "Whistler"]
+        };
+        const SKI_SEASON_START_MONTH = 7;            // July
+
+        // Keyed by the stored value. bySeason types are counted 1 Jul – 30 Jun.
+        const TYPES = {
+            mtb:         { label: 'Mountain Bike',   short: 'MTB',         card: 'MTB Ride',        icon: '🚵', css: '',
+                           stat: 'MTB Rides',        places: '🏔️ MTB Locations',  unit: 'ride' },
+            kite:        { label: 'Kite Surf',       short: 'Kite',        card: 'Kite Session',    icon: '🪁', css: 'kite',
+                           stat: 'Kite Sessions',    places: '🪁 Kite Locations', unit: 'session' },
+            resort:      { label: 'Resort Ski',      short: 'Resort',      card: 'Resort Ski',      icon: '⛷️', css: 'ski',
+                           stat: 'Resort Ski',       places: '⛷️ Resort Ski',     unit: 'day', bySeason: true },
+            backcountry: { label: 'Backcountry Ski', short: 'Backcountry', card: 'Backcountry Ski', icon: '🎿', css: 'ski',
+                           stat: 'Backcountry Ski',  places: '🎿 Backcountry Ski', unit: 'day', bySeason: true }
+        };
+        const UNKNOWN_TYPE = { label: 'Other', short: 'Other', card: 'Session', icon: '📌', css: 'other',
+                               stat: 'Other Sessions', places: '📌 Other Locations', unit: 'session' };
+        function typeDef(type) { return Object.hasOwn(TYPES, type) ? TYPES[type] : UNKNOWN_TYPE; }
+
+        function optionHtml(value, text, selected) {
+            return `<option value="${esc(value)}"${selected ? ' selected' : ''}>${esc(text)}</option>`;
+        }
+        // A type the page doesn't know stays selectable, so an edit never changes it.
+        function typeOptions(selected) {
+            const types = Object.keys(TYPES);
+            if (!types.includes(selected)) types.push(selected);
+            return types.map(t => optionHtml(t, `${typeDef(t).icon} ${typeDef(t).label}`, t === selected)).join('');
+        }
+        // `keep` is a stored location that may not be on the list (older rows).
+        function locationOptions(type, selected, keep) {
+            const places = [...(Object.hasOwn(LOCATIONS, type) ? LOCATIONS[type] : [])];
+            if (keep && !places.includes(keep)) places.push(keep);
+            if (!selected && places.length === 1) selected = places[0];
+            return optionHtml('', 'Choose a location', !selected)
+                 + places.map(p => optionHtml(p, p, p === selected)).join('');
+        }
+
+        // Stored dates are plain calendar dates ('YYYY-MM-DD'). new Date('YYYY-MM-DD')
+        // reads them as UTC midnight, which is the day before in Pacific time.
+        function formatDate(dateStr) {
+            const [y, m, d] = String(dateStr).split('-').map(Number);
+            return new Date(y, m - 1, d).toLocaleDateString();
+        }
+        function skiSeason(dateStr) {
+            const [y, m] = dateStr.split('-').map(Number);
+            const start = m >= SKI_SEASON_START_MONTH ? y : y - 1;
+            return `${start}/${String((start + 1) % 100).padStart(2, '0')}`;
+        }
+
         // Diary editor handle. Value lifted verbatim from the live `user` bytes on
         // the chronicle entries (ASCII apostrophe — confirmed against stored data,
         // not transcribed from the spec). The Edit gate is strict ===.
@@ -1492,7 +1564,7 @@ const firebaseConfig = {
 
         // Initialize app
         function init() {
-            document.getElementById('sessionDate').valueAsDate = new Date();
+            document.getElementById('sessionDate').value = localDateStr(new Date());
             loadWeather();
 
             firebaseReady.then(ok => {
@@ -1543,8 +1615,8 @@ const firebaseConfig = {
             return list.sort((a, b) => {
                 // Diary order is by ride date (desc); timestamp only breaks ties
                 // so back-filled entries land by when they happened, not when logged.
-                const byDate = new Date(b.date) - new Date(a.date);
-                return byDate !== 0 ? byDate : new Date(b.timestamp) - new Date(a.timestamp);
+                if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+                return new Date(b.timestamp) - new Date(a.timestamp);
             });
         }
 
@@ -1644,10 +1716,14 @@ const firebaseConfig = {
         }
 
         // Session form
-        document.getElementById('location').addEventListener('change', (e) => {
-            document.getElementById('otherLocationGroup').style.display = 
-                e.target.value === 'Other' ? 'block' : 'none';
-        });
+        document.getElementById('sessionType').innerHTML = typeOptions('mtb');
+        function resetLocations() {
+            const type = document.getElementById('sessionType').value;
+            document.getElementById('location').innerHTML = locationOptions(type);
+            document.getElementById('avalancheLink').hidden = type !== 'backcountry';
+        }
+        document.getElementById('sessionType').addEventListener('change', resetLocations);
+        resetLocations();
 
         document.getElementById('sessionForm').addEventListener('submit', async (e) => {
             e.preventDefault();
@@ -1656,10 +1732,7 @@ const firebaseConfig = {
             
             const type = document.getElementById('sessionType').value;
             const date = document.getElementById('sessionDate').value;
-            const locationSelect = document.getElementById('location').value;
-            const location = locationSelect === 'Other' 
-                ? document.getElementById('otherLocation').value 
-                : locationSelect;
+            const location = document.getElementById('location').value;
             const notes = document.getElementById('notes').value;
 
             const session = {
@@ -1690,8 +1763,9 @@ const firebaseConfig = {
             if (!saved) return;
 
             form.reset();
-            document.getElementById('sessionDate').valueAsDate = new Date();
-            document.getElementById('otherLocationGroup').style.display = 'none';
+            document.getElementById('sessionDate').value = localDateStr(new Date());
+            resetLocations();
+            setHistoryFilter('all');     // so the new entry is never hidden
             switchTab('history');
         });
 
@@ -1724,9 +1798,35 @@ const firebaseConfig = {
             const val = f => document.getElementById('edit-' + f).value;
             return { type: val('type'), date: val('date'), location: val('location'), notes: val('notes') };
         }
-        document.getElementById('sessionsList').addEventListener('input', () => {
-            if (editingId && document.getElementById('edit-notes')) editDraft = readEditForm();
+        document.getElementById('sessionsList').addEventListener('input', (e) => {
+            if (!editingId || !document.getElementById('edit-notes')) return;
+            if (e.target.id === 'edit-type') {
+                // New type, new list. Going back to the stored type restores the stored place.
+                const stored = allSessions.find(s => s.id === editingId);
+                const same = stored && stored.type === e.target.value;
+                document.getElementById('edit-location').innerHTML =
+                    locationOptions(e.target.value, same ? stored.location : '', same ? stored.location : '');
+            }
+            editDraft = readEditForm();
         });
+
+        // One filter for any set of types; null means every type.
+        function filterByTypes(sessions, types) {
+            return types ? sessions.filter(s => types.includes(s.type)) : sessions;
+        }
+        let historyFilter = 'all';
+        function renderHistoryFilter() {
+            document.getElementById('historyFilter').innerHTML = ['all', ...Object.keys(TYPES)].map(f =>
+                `<button class="chip${f === historyFilter ? ' on' : ''}" aria-pressed="${f === historyFilter}"
+                         onclick="setHistoryFilter('${f}')">${f === 'all' ? 'All' : TYPES[f].short}</button>`).join('');
+        }
+        window.setHistoryFilter = setHistoryFilter;
+        function setHistoryFilter(f) {
+            historyFilter = f;
+            renderHistoryFilter();
+            if (sessionsLoaded) renderSessions(allSessions);
+        }
+        renderHistoryFilter();
 
         // Render sessions
         function renderSessions(sessions) {
@@ -1738,7 +1838,13 @@ const firebaseConfig = {
                 return;
             }
 
-            list.innerHTML = sessions.map(session =>
+            const shown = filterByTypes(sessions, historyFilter === 'all' ? null : [historyFilter]);
+            if (shown.length === 0) {
+                list.innerHTML = `<p style="text-align: center; color: var(--moss); padding: 40px;">No ${TYPES[historyFilter].short} sessions yet.</p>`;
+                return;
+            }
+
+            list.innerHTML = shown.map(session =>
                 session.id === editingId ? editCardHtml(session) : displayCardHtml(session)
             ).join('');
         }
@@ -1748,11 +1854,11 @@ const firebaseConfig = {
             const pending = pendingSessions.get(session.id);
             const pendingText = pending && { add: 'Saving…', edit: 'Saving…', delete: 'Deleting…' }[pending.kind];
             return `
-                <div class="session-card ${session.type === 'kite' ? 'kite' : ''}">
+                <div class="session-card ${typeDef(session.type).css}">
                     <div class="session-header">
-                        <div class="session-type">${session.type === 'mtb' ? '🚵 MTB Ride' : '🪁 Kite Session'}</div>
+                        <div class="session-type">${typeDef(session.type).icon} ${typeDef(session.type).card}</div>
                         <div class="session-meta">
-                            <div class="session-date">${new Date(session.date).toLocaleDateString()}</div>
+                            <div class="session-date">${esc(formatDate(session.date))}</div>
                             <div class="session-user">by ${esc(session.user)}</div>
                         </div>
                     </div>
@@ -1770,15 +1876,16 @@ const firebaseConfig = {
         // escapes, but this is a separate render — do NOT double-escape.
         function editCardHtml(session) {
             const d = editDraft || session;
-            const saving = pendingSessions.has(session.id);
+            const pending = pendingSessions.get(session.id);
+            const saving = !!pending;
+            const stored = (pending && pending.stored) || session;
             const dis = saving ? 'disabled' : '';
             return `
-                <div class="session-card ${session.type === 'kite' ? 'kite' : ''} editing">
+                <div class="session-card ${typeDef(session.type).css} editing">
                     <div class="form-group">
                         <label>Type</label>
                         <select id="edit-type" ${dis}>
-                            <option value="mtb" ${d.type === 'mtb' ? 'selected' : ''}>🚵 Mountain Bike</option>
-                            <option value="kite" ${d.type === 'kite' ? 'selected' : ''}>🪁 Kite Surf</option>
+                            ${typeOptions(d.type)}
                         </select>
                     </div>
                     <div class="form-group">
@@ -1787,7 +1894,9 @@ const firebaseConfig = {
                     </div>
                     <div class="form-group">
                         <label>Location</label>
-                        <input type="text" id="edit-location" value="${esc(d.location)}" ${dis} maxlength="128">
+                        <select id="edit-location" ${dis}>
+                            ${locationOptions(d.type, d.location, d.type === stored.type ? stored.location : '')}
+                        </select>
                     </div>
                     <div class="form-group">
                         <label>Notes</label>
@@ -1815,8 +1924,7 @@ const firebaseConfig = {
         window.saveEdit = async function(id) {
             if (!db || pendingSessions.has(id)) return;
             editDraft = readEditForm();
-            const { type, date, notes } = editDraft;
-            const location = editDraft.location.trim();
+            const { type, date, location, notes } = editDraft;
             if (!date || !location) { showWriteError('Date and location are required.'); return; }
             pendingSessions.set(id, { kind: 'edit', stored: sessionsRaw[id] });
             // update (not push) writes back to the same key; user + timestamp are
@@ -1849,51 +1957,50 @@ const firebaseConfig = {
             const statsGrid = document.getElementById('statsGrid');
             const locationBreakdown = document.getElementById('locationBreakdown');
 
-            const mtbSessions = sessions.filter(s => s.type === 'mtb');
-            const kiteSessions = sessions.filter(s => s.type === 'kite');
-
-            const locationCounts = {};
-            mtbSessions.forEach(session => {
-                locationCounts[session.location] = (locationCounts[session.location] || 0) + 1;
+            // One group per type, or per type and season for skiing. Grouping by type
+            // before place keeps Squamish MTB apart from Squamish backcountry.
+            const groups = [];
+            const known = Object.keys(TYPES);
+            const add = (def, list, season) => {
+                if (list.length) groups.push({ def, list, season });
+            };
+            known.forEach(type => {
+                const list = filterByTypes(sessions, [type]);
+                if (!TYPES[type].bySeason) return add(TYPES[type], list);
+                [...new Set(list.map(s => skiSeason(s.date)))].sort().reverse().forEach(season =>
+                    add(TYPES[type], list.filter(s => skiSeason(s.date) === season), season));
             });
+            add(UNKNOWN_TYPE, sessions.filter(s => !known.includes(s.type)));
 
-            const maxCount = Math.max(...Object.values(locationCounts), 1);
-
-            statsGrid.innerHTML = `
-                <div class="stat-card">
-                    <div class="stat-value">${mtbSessions.length}</div>
-                    <div class="stat-label">MTB Rides</div>
-                </div>
-                <div class="stat-card kite">
-                    <div class="stat-value">${kiteSessions.length}</div>
-                    <div class="stat-label">Kite Sessions</div>
-                </div>
+            const suffix = g => g.season ? ' ' + g.season : '';
+            statsGrid.innerHTML = groups.map(g => `
+                <div class="stat-card ${g.def.css}">
+                    <div class="stat-value">${g.list.length}</div>
+                    <div class="stat-label">${g.def.stat}${suffix(g)}</div>
+                </div>`).join('') + `
                 <div class="stat-card">
                     <div class="stat-value">${sessions.length}</div>
                     <div class="stat-label">Total Sessions</div>
-                </div>
-            `;
+                </div>`;
 
-            if (Object.keys(locationCounts).length > 0) {
-                locationBreakdown.innerHTML = `
-                    <h3>🏔️ MTB Locations</h3>
-                    ${Object.entries(locationCounts)
-                        .sort((a, b) => b[1] - a[1])
-                        .map(([location, count]) => `
-                            <div class="location-bar">
-                                <div class="location-name">
-                                    <span>${esc(location)}</span>
-                                    <span>${count} ride${count !== 1 ? 's' : ''}</span>
-                                </div>
-                                <div class="progress-bar">
-                                    <div class="progress-fill" style="width: ${(count / maxCount) * 100}%">${count}</div>
-                                </div>
+            locationBreakdown.innerHTML = groups.map(g => {
+                const counts = new Map();
+                g.list.forEach(s => counts.set(s.location, (counts.get(s.location) || 0) + 1));
+                const max = Math.max(...counts.values());
+                return `<section>
+                    <h3>${g.def.places}${suffix(g)}</h3>
+                    ${[...counts].sort((a, b) => b[1] - a[1]).map(([location, count]) => `
+                        <div class="location-bar">
+                            <div class="location-name">
+                                <span>${esc(location)}</span>
+                                <span>${count} ${g.def.unit}${count !== 1 ? 's' : ''}</span>
                             </div>
-                        `).join('')}
-                `;
-            } else {
-                locationBreakdown.innerHTML = '';
-            }
+                            <div class="progress-bar">
+                                <div class="progress-fill" style="width: ${(count / max) * 100}%">${count}</div>
+                            </div>
+                        </div>`).join('')}
+                </section>`;
+            }).join('');
         }
 
         // Switch tabs
