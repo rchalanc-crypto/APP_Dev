@@ -760,6 +760,40 @@
             50% { opacity: 0.5; }
         }
 
+        .online-status.connecting .status-dot,
+        .online-status.offline .status-dot { background: var(--orange); }
+        .online-status.failed .status-dot { background: #c0392b; animation: none; }
+
+        .conn-banner {
+            position: sticky;
+            top: 0;
+            z-index: 900;
+            background: #a83226;
+            color: white;
+            font-weight: 700;
+            text-align: center;
+            padding: 12px 16px;
+            border-radius: 8px;
+            margin-bottom: 12px;
+        }
+        .conn-banner[hidden] { display: none; }
+
+        .chip.saving {
+            border: 2px dashed var(--orange);
+            background: white;
+            color: var(--orange);
+            font-size: 0.8rem;
+            cursor: wait;
+        }
+
+        .saving-tag {
+            color: var(--orange);
+            font-weight: 700;
+        }
+
+        button:disabled { opacity: 0.6; cursor: not-allowed; }
+        .chip.saving:disabled { opacity: 1; cursor: wait; }
+
         .loading {
             text-align: center;
             padding: 40px;
@@ -768,6 +802,7 @@
     </style>
 </head>
 <body>
+    <div class="conn-banner" id="connBanner" role="alert" hidden></div>
     <div class="container">
         <!-- Login Screen -->
         <div class="login-screen" id="loginScreen">
@@ -810,7 +845,7 @@
                     <p style="margin-bottom: 20px; color: var(--moss);">
                         Tap AM / PM / EVE to toggle your slots. Everyone's availability updates in real-time.
                     </p>
-                    <div class="slot-list" id="slotList"></div>
+                    <div class="slot-list" id="slotList"><div class="loading">Loading…</div></div>
                 </div>
 
                 <!-- Weather + Today's Call -->
@@ -878,9 +913,9 @@
                         </div>
                         <div class="form-group">
                             <label for="notes">Notes (optional)</label>
-                            <textarea id="notes" rows="3" maxlength="8192" placeholder="Trail conditions, weather, highlights..."></textarea>
+                            <textarea id="notes" rows="3" maxlength="8191" placeholder="Trail conditions, weather, highlights..."></textarea>
                         </div>
-                        <button type="submit" class="btn btn-primary">Log Session</button>
+                        <button type="submit" class="btn btn-primary" id="logBtn" disabled>Log Session</button>
                     </form>
                 </div>
 
@@ -889,7 +924,7 @@
                     <h2 style="font-family: 'Bebas Neue', sans-serif; font-size: 2rem; color: var(--trail-green); margin-bottom: 20px;">
                         Session History
                     </h2>
-                    <div class="sessions-list" id="sessionsList"></div>
+                    <div class="sessions-list" id="sessionsList"><div class="loading">Loading…</div></div>
                 </div>
 
                 <!-- Stats -->
@@ -897,23 +932,20 @@
                     <h2 style="font-family: 'Bebas Neue', sans-serif; font-size: 2rem; color: var(--trail-green); margin-bottom: 20px;">
                         Crew Stats
                     </h2>
-                    <div class="stats-grid" id="statsGrid"></div>
+                    <div class="stats-grid" id="statsGrid"><div class="loading">Loading…</div></div>
                     <div class="location-breakdown" id="locationBreakdown"></div>
                 </div>
             </div>
 
-            <div class="online-status">
+            <div class="online-status connecting" id="onlineStatus">
                 <div class="status-dot"></div>
-                <span>Live & Connected</span>
+                <span id="onlineStatusText">Connecting…</span>
             </div>
         </div>
     </div>
 
     <!-- Firebase SDK -->
     <script type="module">
-        import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js';
-        import { getDatabase, ref, set, push, remove, onValue, update } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-database.js';
-
         // Firebase config - using a demo database (you can create your own free Firebase project)
         // For Firebase JS SDK v7.20.0 and later, measurementId is optional
 const firebaseConfig = {
@@ -926,16 +958,94 @@ const firebaseConfig = {
   measurementId: "G-01C7W0V95D"
 };
 
-        // Initialize Firebase
-        let app, db;
-        try {
-            app = initializeApp(firebaseConfig);
-            db = getDatabase(app);
-        } catch (error) {
-            console.log('Using localStorage fallback');
-            // Fallback to localStorage if Firebase fails
-            window.useLocalStorage = true;
+        // ── Connection state ─────────────────────────────────────────────────
+        // The SDK is loaded with import() rather than a static import: if a static
+        // import fails to download, none of this script runs, so no warning could
+        // be shown and even the Join button would be dead.
+        const FB_SDK = 'https://www.gstatic.com/firebasejs/10.7.1/';
+        const CONNECT_TIMEOUT_MS = 10000;
+        let db = null;
+        let ref, set, push, remove, onValue, update;
+
+        let connState = 'connecting';     // connecting | online | offline | failed
+        let everOnline = false;
+        let connectTimedOut = false;
+        const readErrors = {};            // 'availability' / 'sessions' → message
+        let unsavedCount = 0;             // writes sent but not yet confirmed
+        let logSaving = false;
+
+        function renderConnection() {
+            const banner = document.getElementById('connBanner');
+            const notConnected = connState === 'failed' || (!everOnline && connectTimedOut);
+            const lines = [];
+            if (notConnected) lines.push('Not connected. Nothing you enter will be saved. Check your connection and reload.');
+            Object.values(readErrors).forEach(m => lines.push(m));
+            banner.textContent = lines.join(' ');
+            banner.hidden = lines.length === 0;
+
+            const unsaved = unsavedCount ? ` · ${unsavedCount} unsaved` : '';
+            const text = connState === 'online' ? (unsavedCount ? 'Saving…' : 'Live & Connected')
+                       : connState === 'offline' ? 'Offline' + unsaved
+                       : notConnected ? 'Not connected' : 'Connecting…';
+            document.getElementById('onlineStatus').className =
+                'online-status ' + (notConnected ? 'failed' : connState);
+            document.getElementById('onlineStatusText').textContent = text;
+
+            // Enabled once we have connected at least once. After that a dropped
+            // connection still accepts entries, but they show as unsaved.
+            const btn = document.getElementById('logBtn');
+            btn.disabled = !everOnline || logSaving;
+            btn.textContent = logSaving ? 'Saving…' : 'Log Session';
         }
+
+        function errText(err) { return err && err.message ? err.message : String(err); }
+
+        // Every database write goes through here so none can fail silently.
+        // Resolves true only once the server has confirmed the write.
+        async function confirmedWrite(failMsg, write) {
+            unsavedCount++;
+            renderConnection();
+            try {
+                await write();
+                return true;
+            } catch (err) {
+                showWriteError(`${failMsg}: ${errText(err)}`);
+                return false;
+            } finally {
+                unsavedCount--;
+                renderConnection();
+            }
+        }
+
+        const connectTimer = setTimeout(() => { connectTimedOut = true; renderConnection(); }, CONNECT_TIMEOUT_MS);
+
+        const firebaseReady = (async () => {
+            try {
+                const [appSdk, dbSdk] = await Promise.all([
+                    import(FB_SDK + 'firebase-app.js'),
+                    import(FB_SDK + 'firebase-database.js')
+                ]);
+                ({ ref, set, push, remove, onValue, update } = dbSdk);
+                db = dbSdk.getDatabase(appSdk.initializeApp(firebaseConfig));
+                onValue(ref(db, '.info/connected'), snap => {
+                    if (snap.val() === true) {
+                        everOnline = true;
+                        connState = 'online';
+                        clearTimeout(connectTimer);
+                    } else {
+                        connState = everOnline ? 'offline' : 'connecting';
+                    }
+                    renderConnection();
+                });
+                return true;
+            } catch (err) {
+                console.error('Firebase failed to start', err);
+                db = null;
+                connState = 'failed';
+                renderConnection();
+                return false;
+            }
+        })();
 
         // ════════════════════════════════════════════════════════════════════
         // TUNING CONSTANTS — the only block Robert + Glenn should need to edit.
@@ -1385,11 +1495,14 @@ const firebaseConfig = {
             document.getElementById('sessionDate').valueAsDate = new Date();
             loadWeather();
 
-            if (window.useLocalStorage) {
-                loadLocalData();
-            } else {
-                loadFirebaseData();
-            }
+            firebaseReady.then(ok => {
+                if (ok) loadFirebaseData();
+                else ['slotList', 'sessionsList', 'statsGrid'].forEach(showNoData);
+            });
+        }
+
+        function showNoData(elId) {
+            document.getElementById(elId).innerHTML = '<div class="loading">Could not load. Reload to try again.</div>';
         }
 
         // Firebase Data Handling
@@ -1399,25 +1512,57 @@ const firebaseConfig = {
             onValue(availRef, (snapshot) => {
                 availabilityData = snapshot.val() || {};
                 renderSlots();
+            }, (err) => {
+                // Chips are removed, not left stale: a tap writes all three slots,
+                // so tapping without current data could overwrite saved ones.
+                readErrors.availability = `Could not load availability: ${errText(err)}.`;
+                showNoData('slotList');
+                renderConnection();
             });
 
             // Listen to sessions
             const sessionsRef = ref(db, 'sessions');
             onValue(sessionsRef, (snapshot) => {
-                const data = snapshot.val() || {};
-                const sessions = Object.entries(data).map(([id, session]) => ({
-                    id,
-                    ...session
-                })).sort((a, b) => {
-                    // Diary order is by ride date (desc); timestamp only breaks ties
-                    // so back-filled entries land by when they happened, not when logged.
-                    const byDate = new Date(b.date) - new Date(a.date);
-                    return byDate !== 0 ? byDate : new Date(b.timestamp) - new Date(a.timestamp);
-                });
-                
-                renderSessions(sessions);
-                renderStats(sessions);
+                sessionsRaw = snapshot.val() || {};
+                sessionsLoaded = true;
+                refreshSessions();
+            }, (err) => {
+                readErrors.sessions = `Could not load sessions: ${errText(err)}.`;
+                if (!sessionsLoaded) ['sessionsList', 'statsGrid'].forEach(showNoData);
+                renderConnection();
             });
+        }
+
+        // The SDK shows a write locally before the server has accepted it. These
+        // maps let us show unconfirmed changes as unconfirmed.
+        let sessionsRaw = {};
+        let sessionsLoaded = false;
+        const pendingSessions = new Map();   // id → { kind: add|edit|delete, stored }
+
+        function sortSessions(list) {
+            return list.sort((a, b) => {
+                // Diary order is by ride date (desc); timestamp only breaks ties
+                // so back-filled entries land by when they happened, not when logged.
+                const byDate = new Date(b.date) - new Date(a.date);
+                return byDate !== 0 ? byDate : new Date(b.timestamp) - new Date(a.timestamp);
+            });
+        }
+
+        function refreshSessions() {
+            if (!sessionsLoaded) return;
+            const confirmed = { ...sessionsRaw };
+            const adding = {};
+            pendingSessions.forEach((p, id) => {
+                if (p.kind === 'add') {
+                    if (confirmed[id]) adding[id] = confirmed[id];
+                    delete confirmed[id];
+                } else {
+                    confirmed[id] = p.stored;    // stored version until confirmed
+                }
+            });
+            const toList = obj => Object.entries(obj).map(([id, session]) => ({ id, ...session }));
+            renderSessions(sortSessions(toList({ ...confirmed, ...adding })));
+            renderStats(sortSessions(toList(confirmed)));
         }
 
         // ── Availability: 14 days × AM/PM/EVE chips ──────────────────────────
@@ -1437,15 +1582,24 @@ const firebaseConfig = {
             return { am: false, pm: false, eve: false };
         }
 
-        window.toggleSlot = function(dateStr, slot) {
+        const pendingSlots = new Set();      // 'date/slot' taps not yet confirmed
+
+        window.toggleSlot = async function(dateStr, slot) {
+            const key = `${dateStr}/${slot}`;
+            if (!db || pendingSlots.has(key)) return;
             const cur = normSlots((availabilityData[dateStr] || {})[currentUser]);
             cur[slot] = !cur[slot];
-            const userRef = ref(db, `availability/${dateStr}/${currentUser}`);
-            if (!cur.am && !cur.pm && !cur.eve) {
-                remove(userRef);
-            } else {
-                set(userRef, cur);
-            }
+            pendingSlots.add(key);
+            // On rejection the SDK puts the stored value back before this resolves,
+            // so the redraw below returns the chip to its stored state.
+            await confirmedWrite('Could not save availability', () => {
+                const userRef = ref(db, `availability/${dateStr}/${currentUser}`);
+                const write = (!cur.am && !cur.pm && !cur.eve) ? remove(userRef) : set(userRef, cur);
+                renderSlots();
+                return write;
+            });
+            pendingSlots.delete(key);
+            if (!readErrors.availability) renderSlots();
         };
 
         function renderSlots() {
@@ -1462,8 +1616,9 @@ const firebaseConfig = {
                 const dayData = availabilityData[dateStr] || {};
                 const mine = normSlots(dayData[currentUser]);
 
-                const chips = AVAIL_SLOTS.map(s =>
-                    `<button class="chip${mine[s] ? ' on' : ''}" onclick="toggleSlot('${dateStr}','${s}')"
+                const chips = AVAIL_SLOTS.map(s => pendingSlots.has(`${dateStr}/${s}`)
+                    ? `<button class="chip saving" disabled>${SLOT_LABELS[s]} saving…</button>`
+                    : `<button class="chip${mine[s] ? ' on' : ''}" onclick="toggleSlot('${dateStr}','${s}')"
                              aria-pressed="${mine[s]}">${SLOT_LABELS[s]}</button>`).join('');
 
                 const others = Object.keys(dayData)
@@ -1494,8 +1649,10 @@ const firebaseConfig = {
                 e.target.value === 'Other' ? 'block' : 'none';
         });
 
-        document.getElementById('sessionForm').addEventListener('submit', (e) => {
+        document.getElementById('sessionForm').addEventListener('submit', async (e) => {
             e.preventDefault();
+            if (!db || !everOnline || logSaving) return;
+            const form = e.target;
             
             const type = document.getElementById('sessionType').value;
             const date = document.getElementById('sessionDate').value;
@@ -1514,14 +1671,27 @@ const firebaseConfig = {
                 timestamp: new Date().toISOString()
             };
 
-            const sessionsRef = ref(db, 'sessions');
-            push(sessionsRef, session).catch(err =>
-                showWriteError('Could not log session: ' + (err && err.message ? err.message : err)));
+            // The entry stays in the form, locked, until the server confirms it.
+            const fields = form.querySelectorAll('input, select, textarea');
+            logSaving = true;
+            fields.forEach(f => { f.disabled = true; });
+            let newId = null;
+            const saved = await confirmedWrite('Could not log session', () => {
+                const newRef = push(ref(db, 'sessions'));
+                newId = newRef.key;
+                pendingSessions.set(newId, { kind: 'add' });
+                return set(newRef, session);
+            });
+            pendingSessions.delete(newId);
+            logSaving = false;
+            fields.forEach(f => { f.disabled = false; });
+            renderConnection();
+            refreshSessions();
+            if (!saved) return;
 
-            e.target.reset();
+            form.reset();
             document.getElementById('sessionDate').valueAsDate = new Date();
             document.getElementById('otherLocationGroup').style.display = 'none';
-            
             switchTab('history');
         });
 
@@ -1548,6 +1718,15 @@ const firebaseConfig = {
         // live data) sees Edit, and only on editor-authored entries.
         let allSessions = [];
         let editingId = null;
+        let editDraft = null;      // typed values, so a redraw never loses them
+
+        function readEditForm() {
+            const val = f => document.getElementById('edit-' + f).value;
+            return { type: val('type'), date: val('date'), location: val('location'), notes: val('notes') };
+        }
+        document.getElementById('sessionsList').addEventListener('input', () => {
+            if (editingId && document.getElementById('edit-notes')) editDraft = readEditForm();
+        });
 
         // Render sessions
         function renderSessions(sessions) {
@@ -1566,6 +1745,8 @@ const firebaseConfig = {
 
         function displayCardHtml(session) {
             const canEdit = currentUser === EDITOR_HANDLE && session.user === EDITOR_HANDLE;
+            const pending = pendingSessions.get(session.id);
+            const pendingText = pending && { add: 'Saving…', edit: 'Saving…', delete: 'Deleting…' }[pending.kind];
             return `
                 <div class="session-card ${session.type === 'kite' ? 'kite' : ''}">
                     <div class="session-header">
@@ -1578,8 +1759,9 @@ const firebaseConfig = {
                     <div class="session-location">📍 ${esc(session.location)}</div>
                     ${session.notes ? `<div class="session-notes">${esc(session.notes)}</div>` : ''}
                     <div class="card-actions">
-                        ${canEdit ? `<button class="edit-btn" onclick="startEdit('${session.id}')">Edit</button>` : ''}
-                        ${session.user === currentUser ? `<button class="delete-btn" onclick="deleteSession('${session.id}')">Delete</button>` : ''}
+                        ${pending ? `<span class="saving-tag">${pendingText}</span>` : ''}
+                        ${canEdit && !pending ? `<button class="edit-btn" onclick="startEdit('${session.id}')">Edit</button>` : ''}
+                        ${session.user === currentUser && !pending ? `<button class="delete-btn" onclick="deleteSession('${session.id}')">Delete</button>` : ''}
                     </div>
                 </div>`;
         }
@@ -1587,55 +1769,79 @@ const firebaseConfig = {
         // Inline editor. Values are single-escaped via esc(); the display path also
         // escapes, but this is a separate render — do NOT double-escape.
         function editCardHtml(session) {
+            const d = editDraft || session;
+            const saving = pendingSessions.has(session.id);
+            const dis = saving ? 'disabled' : '';
             return `
                 <div class="session-card ${session.type === 'kite' ? 'kite' : ''} editing">
                     <div class="form-group">
                         <label>Type</label>
-                        <select id="edit-type">
-                            <option value="mtb" ${session.type === 'mtb' ? 'selected' : ''}>🚵 Mountain Bike</option>
-                            <option value="kite" ${session.type === 'kite' ? 'selected' : ''}>🪁 Kite Surf</option>
+                        <select id="edit-type" ${dis}>
+                            <option value="mtb" ${d.type === 'mtb' ? 'selected' : ''}>🚵 Mountain Bike</option>
+                            <option value="kite" ${d.type === 'kite' ? 'selected' : ''}>🪁 Kite Surf</option>
                         </select>
                     </div>
                     <div class="form-group">
                         <label>Date</label>
-                        <input type="date" id="edit-date" value="${esc(session.date)}">
+                        <input type="date" id="edit-date" value="${esc(d.date)}" ${dis}>
                     </div>
                     <div class="form-group">
                         <label>Location</label>
-                        <input type="text" id="edit-location" value="${esc(session.location)}" maxlength="128">
+                        <input type="text" id="edit-location" value="${esc(d.location)}" ${dis} maxlength="128">
                     </div>
                     <div class="form-group">
                         <label>Notes</label>
-                        <textarea id="edit-notes" rows="6" maxlength="8192">${esc(session.notes || '')}</textarea>
+                        <textarea id="edit-notes" rows="6" maxlength="8191" ${dis}>${esc(d.notes || '')}</textarea>
                     </div>
                     <div class="card-actions">
-                        <button class="edit-btn" onclick="saveEdit('${session.id}')">Save</button>
-                        <button class="delete-btn" onclick="cancelEdit()" style="background:var(--moss);">Cancel</button>
+                        <button class="edit-btn" onclick="saveEdit('${session.id}')" ${dis}>${saving ? 'Saving…' : 'Save'}</button>
+                        <button class="delete-btn" onclick="cancelEdit()" style="background:var(--moss);" ${dis}>Cancel</button>
                     </div>
                 </div>`;
         }
 
-        window.startEdit = function(id) { editingId = id; renderSessions(allSessions); };
-        window.cancelEdit = function() { editingId = null; renderSessions(allSessions); };
-        window.saveEdit = function(id) {
-            const type = document.getElementById('edit-type').value;
-            const date = document.getElementById('edit-date').value;
-            const location = document.getElementById('edit-location').value.trim();
-            const notes = document.getElementById('edit-notes').value;
+        window.startEdit = function(id) {
+            if (editingId && pendingSessions.has(editingId)) {
+                showWriteError('Wait for the current edit to finish saving.');
+                return;
+            }
+            const session = allSessions.find(s => s.id === id);
+            if (!session) return;
+            editingId = id;
+            editDraft = { type: session.type, date: session.date, location: session.location, notes: session.notes || '' };
+            renderSessions(allSessions);
+        };
+        window.cancelEdit = function() { editingId = null; editDraft = null; renderSessions(allSessions); };
+        window.saveEdit = async function(id) {
+            if (!db || pendingSessions.has(id)) return;
+            editDraft = readEditForm();
+            const { type, date, notes } = editDraft;
+            const location = editDraft.location.trim();
             if (!date || !location) { showWriteError('Date and location are required.'); return; }
+            pendingSessions.set(id, { kind: 'edit', stored: sessionsRaw[id] });
             // update (not push) writes back to the same key; user + timestamp are
             // left untouched so authorship and sort order are preserved.
-            update(ref(db, `sessions/${id}`), { type, date, location, notes })
-                .then(() => { editingId = null; renderSessions(allSessions); })
-                .catch(err => showWriteError('Could not save edit: ' + (err && err.message ? err.message : err)));
+            const saved = await confirmedWrite('Could not save edit', () => {
+                const write = update(ref(db, `sessions/${id}`), { type, date, location, notes });
+                refreshSessions();
+                return write;
+            });
+            pendingSessions.delete(id);
+            if (saved) { editingId = null; editDraft = null; }
+            refreshSessions();     // if rejected, the card redraws from editDraft
         };
 
         // Delete session
-        window.deleteSession = function(id) {
-            if (confirm('Delete this session?')) {
-                const sessionRef = ref(db, `sessions/${id}`);
-                remove(sessionRef);
-            }
+        window.deleteSession = async function(id) {
+            if (!db || pendingSessions.has(id) || !confirm('Delete this session?')) return;
+            pendingSessions.set(id, { kind: 'delete', stored: sessionsRaw[id] });
+            await confirmedWrite('Could not delete session', () => {
+                const write = remove(ref(db, `sessions/${id}`));
+                refreshSessions();
+                return write;
+            });
+            pendingSessions.delete(id);
+            refreshSessions();
         };
 
         // Render stats
@@ -1693,7 +1899,7 @@ const firebaseConfig = {
         // Switch tabs
         window.switchTab = function(tabName) {
             document.querySelectorAll('.tab').forEach(tab => tab.classList.remove('active'));
-            event.target.classList.add('active');
+            document.querySelector(`.tab[onclick*="'${tabName}'"]`).classList.add('active');
             
             document.querySelectorAll('.view').forEach(view => view.classList.remove('active'));
             document.getElementById(tabName).classList.add('active');
